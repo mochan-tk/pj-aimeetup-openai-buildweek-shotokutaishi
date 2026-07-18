@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>SHOTOKU TASK</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100svh;
+      background: #08111f;
+      color: #f8fafc;
+      display: grid;
+      place-items: center;
+      padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+    }
+    main { width: min(100%, 32rem); text-align: center; }
+    h1 { margin: 0 0 8px; font-size: clamp(2rem, 10vw, 3.5rem); }
+    .tagline { margin: 0 0 28px; color: #a5b4fc; }
+    #record {
+      width: min(72vw, 19rem);
+      aspect-ratio: 1;
+      border: 10px solid #fecaca;
+      border-radius: 50%;
+      background: #ef4444;
+      color: white;
+      font: inherit;
+      font-size: clamp(1.5rem, 7vw, 2.3rem);
+      font-weight: 800;
+      box-shadow: 0 18px 50px #0008;
+      touch-action: manipulation;
+    }
+    #record.recording { background: #7f1d1d; border-color: #ef4444; animation: pulse 1.2s infinite; }
+    #record:disabled { opacity: .55; }
+    @keyframes pulse { 50% { transform: scale(.96); } }
+    #status { min-height: 3.5em; margin: 24px 0; font-weight: 700; overflow-wrap: anywhere; }
+    form { display: flex; gap: 8px; margin-top: 24px; }
+    input, form button {
+      border: 1px solid #475569;
+      border-radius: 12px;
+      padding: 14px;
+      font: inherit;
+    }
+    input { min-width: 0; flex: 1; background: #111c2e; color: white; }
+    form button { background: #4f46e5; color: white; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>SHOTOKU TASK</h1>
+    <p class="tagline">走りながら、アイデアを残そう。</p>
+    <button id="record" type="button">録音する</button>
+    <p id="status" role="status" aria-live="polite">タップで録音開始</p>
+
+    <form id="text-form">
+      <input id="text" name="text" type="text" placeholder="テキストでも送信できます" required>
+      <button type="submit">送信</button>
+    </form>
+  </main>
+  <script>
+    const recordButton = document.querySelector("#record");
+    const status = document.querySelector("#status");
+    const textForm = document.querySelector("#text-form");
+    let recorder;
+    let stream;
+    let chunks = [];
+
+    function show(message, isError = false) {
+      status.textContent = message;
+      status.style.color = isError ? "#fca5a5" : "#f8fafc";
+    }
+
+    async function send(formData) {
+      const response = await fetch("/capture", { method: "POST", body: formData });
+      let result;
+      try {
+        result = await response.json();
+      } catch {
+        throw new Error(`Server returned ${response.status}`);
+      }
+      if (!response.ok) throw new Error(result.detail || `Server returned ${response.status}`);
+      show(`送信しました。アイテムID: ${result.id}`);
+    }
+
+    recordButton.addEventListener("click", async () => {
+      if (recorder?.state === "recording") {
+        recorder.stop();
+        recordButton.disabled = true;
+        show("録音を送信しています…");
+        return;
+      }
+
+      try {
+        if (!window.MediaRecorder) throw new Error("このブラウザは録音に対応していません。");
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        chunks = [];
+        recorder = new MediaRecorder(stream, { mimeType: "audio/mp4" });
+        recorder.addEventListener("dataavailable", event => {
+          if (event.data.size) chunks.push(event.data);
+        });
+        recorder.addEventListener("stop", async () => {
+          stream.getTracks().forEach(track => track.stop());
+          const formData = new FormData();
+          formData.append("audio", new Blob(chunks, { type: "audio/mp4" }), "capture.mp4");
+          try {
+            await send(formData);
+          } catch (error) {
+            show(`送信エラー: ${error.message}`, true);
+          } finally {
+            recordButton.disabled = false;
+            recordButton.classList.remove("recording");
+            recordButton.textContent = "録音する";
+          }
+        }, { once: true });
+        recorder.start();
+        recordButton.classList.add("recording");
+        recordButton.textContent = "録音を止める";
+        show("録音中…もう一度タップで停止");
+      } catch (error) {
+        stream?.getTracks().forEach(track => track.stop());
+        show(`録音エラー: ${error.message}`, true);
+      }
+    });
+
+    textForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      const submitButton = textForm.querySelector("button");
+      submitButton.disabled = true;
+      show("テキストを送信しています…");
+      try {
+        await send(new FormData(textForm));
+        textForm.reset();
+      } catch (error) {
+        show(`送信エラー: ${error.message}`, true);
+      } finally {
+        submitButton.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
